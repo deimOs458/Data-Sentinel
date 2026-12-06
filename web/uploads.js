@@ -15,13 +15,29 @@ function fileKey(file) {
   return `${file.name}:${file.size}:${file.lastModified}`;
 }
 
-function clientFileError(file) {
-  if (!file.name.toLowerCase().endsWith(".pdf")) return "Only PDF files are accepted.";
-  if (file.size === 0) return "This file is empty.";
-  if (file.size > uploadConfig.max_file_mb * 1024 * 1024) {
-    return `This file exceeds ${uploadConfig.max_file_mb} MB.`;
+function clientFileIssue(file) {
+  if (!file.name.toLowerCase().endsWith(".pdf")) {
+    return {
+      code: "NOT_PDF_FILE",
+      error: "The selected file is not named as a PDF.",
+      fix: "Open the original invoice and use Export or Save as PDF, then select the new .pdf file."
+    };
   }
-  return "";
+  if (file.size === 0) {
+    return {
+      code: "EMPTY_PDF",
+      error: "The PDF is empty and contains no data to read.",
+      fix: "Download the invoice again or export it from the source system before retrying."
+    };
+  }
+  if (file.size > uploadConfig.max_file_mb * 1024 * 1024) {
+    return {
+      code: "PDF_TOO_LARGE",
+      error: `The PDF exceeds the ${uploadConfig.max_file_mb} MB upload limit.`,
+      fix: "Compress the PDF or split it into smaller invoice PDFs, then upload the smaller files."
+    };
+  }
+  return null;
 }
 
 function addFiles(fileList) {
@@ -57,11 +73,17 @@ function renderUploadQueue() {
     const details = document.createElement("div");
     const name = document.createElement("strong");
     const meta = document.createElement("small");
-    const error = clientFileError(file);
+    const issue = clientFileIssue(file);
     name.textContent = file.name;
-    meta.textContent = error || `${formatBytes(file.size)} · Ready`;
-    if (error) row.classList.add("invalid");
+    meta.textContent = issue ? `${issue.code} · ${issue.error}` : `${formatBytes(file.size)} · Ready`;
+    if (issue) row.classList.add("invalid");
     details.append(name, meta);
+    if (issue) {
+      const fix = document.createElement("small");
+      fix.className = "file-fix";
+      fix.textContent = `Fix: ${issue.fix}`;
+      details.append(fix);
+    }
     const remove = document.createElement("button");
     remove.type = "button";
     remove.className = "quiet file-remove";
@@ -169,9 +191,25 @@ function renderUploadResult(data) {
 
 function uploadSelectedFiles() {
   if (!selectedFiles.length || uploadBusy) return;
-  const localErrors = selectedFiles.filter(clientFileError);
-  if (localErrors.length) {
-    $("upload-result").innerHTML = '<p class="upload-error">Remove invalid files before uploading the batch.</p>';
+  const localRejections = selectedFiles.flatMap(file => {
+    const issue = clientFileIssue(file);
+    return issue ? [{
+      filename: file.name,
+      status: "rejected",
+      stage: "browser_preflight",
+      ...issue
+    }] : [];
+  });
+  if (localRejections.length) {
+    renderUploadResult({
+      batch_id: "not created",
+      destination: uploadConfig.destination,
+      uploaded: 0,
+      failed: localRejections.length,
+      rejected: localRejections.length,
+      upload_failures: 0,
+      files: localRejections
+    });
     return;
   }
 

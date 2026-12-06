@@ -750,6 +750,15 @@ main {
   color: var(--failed);
 }
 
+.upload-file .file-fix {
+  margin-top: .22rem;
+  color: var(--muted);
+  line-height: 1.4;
+  overflow: visible;
+  text-overflow: clip;
+  white-space: normal;
+}
+
 .file-icon {
   padding: .28rem .36rem;
   border-radius: .35rem;
