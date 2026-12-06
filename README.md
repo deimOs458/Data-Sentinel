@@ -1,64 +1,136 @@
-# Bulk Invoice PDF Uploader (Streamlit + Google Cloud Storage)
+# DataSentinel Voice (Data Mavericks)
 
-## Features
-- Select and upload multiple invoice PDFs in one batch.
-- Save files under a configurable GCS object prefix (folder-like path).
-- Option to keep original names or add a content-derived prefix.
-- Duplicate protection by default; optional overwrite.
-- Upload progress and per-file success/error reporting.
+Voice assistant for logged invoice errors, failed-run diagnosis, and visual execution reports.
 
-## 1. Prerequisites
-- Python 3.9+
-- A Google Cloud project and an existing Cloud Storage bucket.
-- An identity with permission to create objects in the bucket. `roles/storage.objectCreator`
-  is sufficient for write-only uploads. The duplicate check/overwrite options may require
-  object read permissions such as `roles/storage.objectViewer` and object update permissions.
-
-## 2. Configure authentication
-
-### Local development (recommended: Application Default Credentials)
-Install and initialize the Google Cloud CLI, then run:
-
+## Run locally (sample data, $0)
 ```bash
-gcloud auth application-default login
-```
-
-Alternatively, set `GOOGLE_APPLICATION_CREDENTIALS` to the path of a service-account
-JSON key. Do not commit that key to Git or include it in the app package.
-
-Set the bucket name:
-
-```bash
-# macOS/Linux
-export GCS_BUCKET_NAME="your-bucket-name"
-
-# PowerShell
-$env:GCS_BUCKET_NAME="your-bucket-name"
-```
-
-## 3. Install and run
-
-```bash
-python -m venv .venv
-# Windows: .venv\\Scripts\\activate
-# macOS/Linux: source .venv/bin/activate
+python -m venv .venv && source .venv/bin/activate
 pip install -r requirements.txt
-streamlit run app.py
+uvicorn app.main:app --reload
+# open http://localhost:8000 (use Chrome or Edge for the mic)
+```
+Open **Visual reports** and generate a report from the bundled sample metrics.
+
+## Add Gemini on Google Cloud (optional)
+
+Set `LLM_PROVIDER=gemini`, `GEMINI_MODEL=gemini-3.5-flash-lite`, `GCP_PROJECT`,
+and `GCP_LOCATION=global`. Authenticate locally with Application Default
+Credentials. A `GOOGLE_API_KEY` from Google AI Studio can be used instead of
+Vertex credentials. Claude remains supported as an optional provider; see
+[CLAUDE_SETUP.md](CLAUDE_SETUP.md).
+
+## How Snowflake is used
+
+Snowflake is a read-only invoice-log backend, selected when `DATA_BACKEND=snowflake`.
+The app queries only `DATASENTINEL.OPS.INVOICE_FLATTEN_RUN_LOG`; it does not
+receive microphone audio and it does not create or modify Snowflake data.
+
+For each supported invoice job, the assistant reads only the latest row whose status
+is `FAILED` and whose `ERROR_DETAILS` value is nonblank. Its error code, SQLSTATE,
+and up to 3,000 characters of logged error detail are sent to the configured model
+for a constrained explanation after common credentials and personal identifiers are
+redacted. Approved remediation checks come from versioned local runbooks rather than
+the model. `NO_DATA`, successful rows, and failures without a logged error message
+are excluded from assistant answers and evidence. A newer success for the same job
+marks the displayed error as resolved historical evidence. If the model is disabled,
+unavailable, or returns invalid structured output, the app uses the approved runbook
+diagnosis. Separate daily aggregate queries still power the 7-, 30-, and 90-day
+visual reports across all run outcomes.
+
+The setup script contains only least-privilege role and `SELECT` grants for the
+existing execution-log table.
+
+### Connect a Snowflake sandbox
+
+1. Ask the table owner or a grant administrator to run `snowflake/setup.sql`.
+2. Grant `DATASENTINEL_READER` to a dedicated service user.
+3. Create a local `.env`, fill in the Snowflake and Gemini values, and keep it out of source control.
+4. Start the app with the environment file:
+
+```bash
+uvicorn app.main:app --reload --env-file .env
 ```
 
-Open the local URL printed by Streamlit. Enter the bucket name in the sidebar and
-choose a destination prefix such as `invoices/2026/December`.
+The header will say `Snowflake live data`, and `/api/health` will return `"backend":"snowflake"`. The app connects with the configured warehouse, database, schema, and read-only role. Passwords belong in the ignored local `.env` or a managed secret store.
 
-## 4. GCS object layout
+## Deploy to Cloud Run
+```bash
+PROJECT=<project> SNOWFLAKE_ACCOUNT=... SNOWFLAKE_USER=... \
+SNOWFLAKE_PASSWORD=... ./deploy/cloudrun.sh
+```
 
-GCS does not create real folders; it stores object names with prefixes. For example:
+## Layout
+- `app/invoices.py`: invoice errors, resolution checks, and grounded incident reports
+- `app/runbooks.py`: versioned approved causes and remediation checks
+- `app/observability.py`: request IDs and structured audit events
+- `app/reports.py`: invoice execution aggregates and visual-report data
+- `app/store_snowflake.py`: fixed read-only queries against the execution log
+- `app/store_local.py`: marker backend for generated local report samples
+- `snowflake/setup.sql`: least-privilege access to the existing invoice log
+- `web/`: HTML/CSS/JS UI with browser mic and speech output
 
-`gs://your-bucket-name/invoices/2026/December/invoice-001.pdf`
+## Scope from the submitted deck
 
-## Production considerations
-- Deploy Streamlit on a trusted server (Cloud Run is a common option).
-- Prefer a workload identity / attached service account over long-lived JSON keys.
-- Set upload-size limits and authentication for the Streamlit app.
-- For very large batches/files, consider a resumable/background upload workflow and
-  avoid keeping the entire batch in Streamlit memory.
-- Validate invoice PDFs and consider malware scanning before downstream processing.
+The application is invoice-only. Enterprise SSO and background polling remain outside
+this local PoC.
+
+## Verify
+
+```bash
+python -m unittest discover -s tests -v
+```
+
+## Invoice Operations
+
+The FastAPI app includes invoice error analysis in the same UI as the voice assistant.
+Set `DATA_BACKEND=snowflake`, configure the connection, then click **Check invoice
+errors** or ask “Show the latest invoice errors” by voice or text. Local use
+requires no application token. Use HTTPS and restrict deployed access with Cloud
+Run IAM, IAP, or enterprise SSO.
+
+Run `snowflake/setup.sql` once as the log-table owner or a grant administrator if
+the app role does not already have read access.
+
+The app reads the latest error-bearing `FAILED` log row for
+`TASK_LOAD_INVOICE_JSON` and `TASK_FLATTEN_INVOICES`. It ignores `NO_DATA`, successful
+runs, and rows with blank `ERROR_DETAILS` in assistant answers. The app queries the
+execution log with fixed read-only SQL and checks whether a later success resolved
+each error. The configured model receives redacted, bounded error evidence and must
+return a validated cause and confidence; remediation always comes from the matching
+approved local runbook. The assistant answer includes the error, resolution state,
+likely cause, and first checks. The incident report includes the complete bounded log
+text and runbook source.
+A failure before the procedure created a log row may appear only in Snowflake Task History.
+
+Each HTTP response includes an `X-Request-ID`. Structured logs record request timing,
+selected evidence IDs, runbook IDs, resolution state, and model/fallback source, but
+never the question or raw error details. Snowflake queries receive a matching
+`datasentinel_voice:<request-id>` query tag.
+
+The existing PDF extraction, load, and flattening schedules run independently of this app.
+
+### Voice input
+
+Choose the speech language, press **Start listening**, speak the complete question,
+and press **Stop listening** when finished. The live transcript remains in the input
+so it can be reviewed or corrected before pressing **Ask**; speech fragments are never
+submitted automatically. Chrome or Edge provides the required browser speech-recognition
+API. The UI also shows live listening, Snowflake request, response-time, and connection
+states.
+
+### Visual reports
+
+Open **Visual reports** and click **Generate report**, or ask “Analyze invoice runs
+for the last 30 days” in the voice assistant. Select 7, 30, or 90 days and filter
+the interactive chart by job. Click a day for its values, switch between run
+outcomes and average duration, download CSV for the selected job/window, or use
+**Print / PDF** to save the report. Metrics are grouped by India Standard Time.
+Counts represent procedure log rows, including manual calls. Task failures that
+occur before a procedure writes its log are outside those counts.
+
+The live report uses the same Snowflake table grant as invoice status. Local mode
+shows clearly labeled sample metrics. Model-based
+report analysis receives aggregate counts and durations only. Charts
+and the factual summary are computed from the returned metrics.
+
+For Google Cloud-managed Claude setup, see [CLAUDE_SETUP.md](CLAUDE_SETUP.md).
