@@ -1,0 +1,13 @@
+# Upload only the files required to build and run the web service.
+# This allowlist prevents local credentials and development artifacts from
+# reaching Cloud Build.
+*
+!.gcloudignore
+!Dockerfile
+!requirements.txt
+!app/
+!app/**
+!web/
+!web/**
+**/__pycache__/**
+**/*.py[cod]

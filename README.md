@@ -98,6 +98,11 @@ uvicorn app.main:app --reload --env-file .env
 The header will say `Snowflake live data`, and `/api/health` will return `"backend":"snowflake"`. The app connects with the configured warehouse, database, schema, and read-only role. Passwords belong in the ignored local `.env` or a managed secret store.
 
 ## Deploy to Cloud Run
+
+For a complete beginner-friendly walkthrough, including permissions,
+troubleshooting, verification, updates, and removal, see
+[`docs/GCP_CLOUD_RUN_DEPLOYMENT_GUIDE.md`](docs/GCP_CLOUD_RUN_DEPLOYMENT_GUIDE.md).
+
 ```bash
 PROJECT=<project> SNOWFLAKE_ACCOUNT=... SNOWFLAKE_USER=... \
 SNOWFLAKE_PASSWORD=... ./deploy/cloudrun.sh

@@ -1,0 +1,11 @@
+# Keep the container build context minimal and exclude local secrets.
+*
+!.dockerignore
+!Dockerfile
+!requirements.txt
+!app/
+!app/**
+!web/
+!web/**
+**/__pycache__/**
+**/*.py[cod]
