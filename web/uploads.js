@@ -1,0 +1,222 @@
+const uploadInput = $("pdf-files");
+const dropZone = $("drop-zone");
+let selectedFiles = [];
+let uploadBusy = false;
+let uploadConfig = {max_files: 50, max_file_mb: 20};
+
+function formatBytes(bytes) {
+  if (!bytes) return "0 B";
+  const units = ["B", "KB", "MB", "GB"];
+  const index = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1);
+  return `${(bytes / (1024 ** index)).toFixed(index ? 1 : 0)} ${units[index]}`;
+}
+
+function fileKey(file) {
+  return `${file.name}:${file.size}:${file.lastModified}`;
+}
+
+function clientFileError(file) {
+  if (!file.name.toLowerCase().endsWith(".pdf")) return "Only PDF files are accepted.";
+  if (file.size === 0) return "This file is empty.";
+  if (file.size > uploadConfig.max_file_mb * 1024 * 1024) {
+    return `This file exceeds ${uploadConfig.max_file_mb} MB.`;
+  }
+  return "";
+}
+
+function addFiles(fileList) {
+  const known = new Set(selectedFiles.map(fileKey));
+  for (const file of fileList) {
+    if (selectedFiles.length >= uploadConfig.max_files) break;
+    if (!known.has(fileKey(file))) {
+      selectedFiles.push(file);
+      known.add(fileKey(file));
+    }
+  }
+  renderUploadQueue();
+}
+
+function renderUploadQueue() {
+  const queue = $("upload-queue");
+  $("selected-count").textContent = `${selectedFiles.length} file${selectedFiles.length === 1 ? "" : "s"}`;
+  $("selected-size").textContent = formatBytes(selectedFiles.reduce((sum, file) => sum + file.size, 0));
+  $("upload-files").disabled = !selectedFiles.length || uploadBusy;
+  $("clear-files").disabled = !selectedFiles.length || uploadBusy;
+
+  if (!selectedFiles.length) {
+    queue.innerHTML = '<p class="hint">No PDFs selected yet.</p>';
+    return;
+  }
+
+  queue.replaceChildren(...selectedFiles.map((file, index) => {
+    const row = document.createElement("div");
+    row.className = "upload-file";
+    const icon = document.createElement("span");
+    icon.className = "file-icon";
+    icon.textContent = "PDF";
+    const details = document.createElement("div");
+    const name = document.createElement("strong");
+    const meta = document.createElement("small");
+    const error = clientFileError(file);
+    name.textContent = file.name;
+    meta.textContent = error || `${formatBytes(file.size)} · Ready`;
+    if (error) row.classList.add("invalid");
+    details.append(name, meta);
+    const remove = document.createElement("button");
+    remove.type = "button";
+    remove.className = "quiet file-remove";
+    remove.textContent = "Remove";
+    remove.disabled = uploadBusy;
+    remove.onclick = () => {
+      selectedFiles.splice(index, 1);
+      renderUploadQueue();
+    };
+    row.append(icon, details, remove);
+    return row;
+  }));
+}
+
+function setUploadBusy(value) {
+  uploadBusy = value;
+  uploadInput.disabled = value;
+  dropZone.classList.toggle("busy", value);
+  renderUploadQueue();
+}
+
+function renderUploadResult(data) {
+  const result = $("upload-result");
+  const heading = document.createElement("div");
+  heading.className = data.uploaded ? "upload-result-heading success" : "upload-result-heading failed";
+  const title = document.createElement("h3");
+  const summary = document.createElement("p");
+  title.textContent = data.uploaded ? "Invoice batch received" : "No files were uploaded";
+  summary.textContent = `${data.uploaded} uploaded · ${data.failed} failed · Batch ${data.batch_id}`;
+  heading.append(title, summary);
+
+  const files = document.createElement("div");
+  files.className = "upload-result-files";
+  for (const item of data.files) {
+    const row = document.createElement("div");
+    row.className = `upload-result-file ${item.status}`;
+    const name = document.createElement("strong");
+    const detail = document.createElement("small");
+    name.textContent = item.filename;
+    detail.textContent = item.object || item.error || item.status;
+    row.append(name, detail);
+    files.append(row);
+  }
+  result.replaceChildren(heading, files);
+  result.scrollIntoView({behavior: "smooth", block: "nearest"});
+}
+
+function uploadSelectedFiles() {
+  if (!selectedFiles.length || uploadBusy) return;
+  const localErrors = selectedFiles.filter(clientFileError);
+  if (localErrors.length) {
+    $("upload-result").innerHTML = '<p class="upload-error">Remove invalid files before uploading the batch.</p>';
+    return;
+  }
+
+  const formData = new FormData();
+  for (const file of selectedFiles) formData.append("files", file, file.name);
+  const xhr = new XMLHttpRequest();
+  const progress = $("upload-progress");
+  progress.hidden = false;
+  $("upload-result").replaceChildren();
+  $("upload-progress-bar").value = 0;
+  $("upload-progress-percent").textContent = "0%";
+  $("upload-progress-text").textContent = "Sending PDFs to the secure uploader…";
+  setUploadBusy(true);
+
+  xhr.open("POST", "/api/invoices/upload");
+  xhr.timeout = 10 * 60 * 1000;
+  xhr.upload.onprogress = event => {
+    if (!event.lengthComputable) return;
+    const percentage = Math.min(99, Math.round(event.loaded / event.total * 100));
+    $("upload-progress-bar").value = percentage;
+    $("upload-progress-percent").textContent = `${percentage}%`;
+  };
+  xhr.onload = () => {
+    let data;
+    try { data = JSON.parse(xhr.responseText); } catch { data = null; }
+    if (xhr.status >= 200 && xhr.status < 300 && data) {
+      $("upload-progress-bar").value = 100;
+      $("upload-progress-percent").textContent = "100%";
+      $("upload-progress-text").textContent = "GCS intake completed";
+      renderUploadResult(data);
+      selectedFiles = [];
+      uploadInput.value = "";
+    } else {
+      const message = data?.detail || "The upload service rejected the batch. Check server access and retry.";
+      $("upload-result").innerHTML = "";
+      const error = document.createElement("p");
+      error.className = "upload-error";
+      error.textContent = message;
+      $("upload-result").append(error);
+      $("upload-progress-text").textContent = "Upload failed";
+    }
+    setUploadBusy(false);
+  };
+  xhr.onerror = () => {
+    $("upload-result").innerHTML = '<p class="upload-error">The server connection failed. Check your network and retry.</p>';
+    $("upload-progress-text").textContent = "Connection failed";
+    setUploadBusy(false);
+  };
+  xhr.ontimeout = () => {
+    $("upload-result").innerHTML = '<p class="upload-error">The batch timed out. Check GCS before retrying to avoid duplicates.</p>';
+    $("upload-progress-text").textContent = "Upload timed out";
+    setUploadBusy(false);
+  };
+  xhr.send(formData);
+}
+
+async function loadUploadConfiguration() {
+  try {
+    const response = await fetch("/api/uploads/config", {cache: "no-store"});
+    if (!response.ok) throw new Error("Upload configuration unavailable");
+    uploadConfig = await response.json();
+    $("upload-destination").textContent = uploadConfig.destination;
+    $("hub-upload-destination").textContent = uploadConfig.destination;
+    $("upload-limits").textContent = `PDF only · up to ${uploadConfig.max_files} files · ${uploadConfig.max_file_mb} MB per file`;
+  } catch {
+    $("upload-limits").textContent = "PDF upload configuration unavailable";
+  }
+  renderUploadQueue();
+}
+
+uploadInput.onchange = () => addFiles(uploadInput.files);
+$("upload-form").onsubmit = event => {
+  event.preventDefault();
+  uploadSelectedFiles();
+};
+$("clear-files").onclick = () => {
+  selectedFiles = [];
+  uploadInput.value = "";
+  $("upload-result").replaceChildren();
+  $("upload-progress").hidden = true;
+  renderUploadQueue();
+};
+
+for (const eventName of ["dragenter", "dragover"]) {
+  dropZone.addEventListener(eventName, event => {
+    event.preventDefault();
+    if (!uploadBusy) dropZone.classList.add("dragging");
+  });
+}
+for (const eventName of ["dragleave", "drop"]) {
+  dropZone.addEventListener(eventName, event => {
+    event.preventDefault();
+    dropZone.classList.remove("dragging");
+  });
+}
+dropZone.addEventListener("drop", event => {
+  if (!uploadBusy) addFiles(event.dataTransfer.files);
+});
+dropZone.addEventListener("keydown", event => {
+  if ((event.key === "Enter" || event.key === " ") && !uploadBusy) {
+    event.preventDefault();
+    uploadInput.click();
+  }
+});
+
+loadUploadConfiguration();

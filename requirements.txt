@@ -1,0 +1,7 @@
+fastapi>=0.165,<0.166
+uvicorn[standard]>=0.30,<1
+google-genai>=1.0
+google-cloud-storage>=3.0,<4
+python-multipart>=0.0.20,<1
+snowflake-connector-python>=3.12
+anthropic[vertex]>=0.52,<1
