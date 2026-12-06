@@ -29,8 +29,7 @@ MAX_FILE_SIZE = 10 * 1024 * 1024  # 10 MB
 MAX_FILES = 10
 
 # Default GCS configuration
-bucket_name = os.getenv("GCS_BUCKET_NAME") 
-or st.secrets.get("GCS_BUCKET_NAME")
+bucket_name = os.getenv("GCS_BUCKET_NAME") or st.secrets.get("GCS_BUCKET_NAME")
 
 
 # --------------------------------------------------
