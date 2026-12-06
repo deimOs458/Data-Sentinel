@@ -86,11 +86,16 @@ function setUploadBusy(value) {
 function renderUploadResult(data) {
   const result = $("upload-result");
   const heading = document.createElement("div");
-  heading.className = data.uploaded ? "upload-result-heading success" : "upload-result-heading failed";
+  const partial = data.uploaded > 0 && data.failed > 0;
+  heading.className = `upload-result-heading ${data.failed ? (partial ? "no_data" : "failed") : "success"}`;
   const title = document.createElement("h3");
   const summary = document.createElement("p");
-  title.textContent = data.uploaded ? "Invoice batch received" : "No files were uploaded";
-  summary.textContent = `${data.uploaded} uploaded · ${data.failed} failed · Batch ${data.batch_id}`;
+  title.textContent = partial
+    ? "Batch received with file issues"
+    : (data.uploaded ? "Invoice batch received" : "No files were uploaded");
+  const rejected = data.rejected ?? data.files.filter(item => item.status === "rejected").length;
+  const uploadFailures = data.upload_failures ?? Math.max(0, data.failed - rejected);
+  summary.textContent = `${data.uploaded} uploaded · ${rejected} parser rejected · ${uploadFailures} upload failed · Batch ${data.batch_id}`;
   heading.append(title, summary);
 
   const files = document.createElement("div");
@@ -98,14 +103,67 @@ function renderUploadResult(data) {
   for (const item of data.files) {
     const row = document.createElement("div");
     row.className = `upload-result-file ${item.status}`;
+    const top = document.createElement("div");
+    top.className = "upload-result-file-top";
     const name = document.createElement("strong");
+    const badge = document.createElement("span");
+    badge.className = `upload-status-badge ${item.status}`;
+    badge.textContent = item.status === "uploaded"
+      ? "Parser check passed"
+      : (item.status === "rejected" ? "Parser rejected" : "Upload failed");
     const detail = document.createElement("small");
     name.textContent = item.filename;
-    detail.textContent = item.object || item.error || item.status;
-    row.append(name, detail);
+    top.append(name, badge);
+
+    if (item.status === "uploaded") {
+      const pages = item.parser?.pages;
+      detail.textContent = `${pages ? `${pages} page${pages === 1 ? "" : "s"} · ` : ""}${item.object || "Queued for document processing"}`;
+      row.append(top, detail);
+    } else {
+      detail.textContent = `${item.code ? `${item.code} · ` : ""}${item.error || "The file could not be processed."}`;
+      const guidance = document.createElement("details");
+      guidance.className = "parser-guidance";
+      guidance.open = true;
+      const guidanceTitle = document.createElement("summary");
+      guidanceTitle.textContent = "Why it failed and how to fix it";
+      const errorBlock = document.createElement("p");
+      const errorLabel = document.createElement("strong");
+      errorLabel.textContent = "What happened: ";
+      errorBlock.append(errorLabel, document.createTextNode(item.error || "The file was rejected."));
+      const fixBlock = document.createElement("p");
+      const fixLabel = document.createElement("strong");
+      fixLabel.textContent = "Recommended fix: ";
+      fixBlock.append(fixLabel, document.createTextNode(item.fix || "Create a fresh PDF and retry it."));
+      guidance.append(guidanceTitle, errorBlock, fixBlock);
+      row.append(top, detail, guidance);
+    }
     files.append(row);
   }
-  result.replaceChildren(heading, files);
+
+  const actions = document.createElement("div");
+  actions.className = "upload-result-actions";
+  if (data.failed) {
+    const retry = document.createElement("button");
+    retry.type = "button";
+    retry.textContent = "Select corrected PDFs";
+    retry.onclick = () => uploadInput.click();
+    actions.append(retry);
+  }
+  if (data.uploaded) {
+    const monitor = document.createElement("button");
+    monitor.type = "button";
+    monitor.className = "primary";
+    monitor.textContent = "Check downstream processing errors";
+    monitor.onclick = () => ask("Show the latest invoice errors.");
+    actions.append(monitor);
+  }
+
+  const processingNote = document.createElement("p");
+  processingNote.className = "upload-processing-note";
+  processingNote.textContent = data.uploaded
+    ? "Uploaded files passed the local PDF preflight and are queued for downstream document processing. Use the error assistant if a later pipeline stage rejects a document."
+    : "No file was sent to GCS. Apply the recommended fix and upload the corrected PDF again.";
+  result.replaceChildren(heading, files, processingNote, actions);
   result.scrollIntoView({behavior: "smooth", block: "nearest"});
 }
 
@@ -125,7 +183,7 @@ function uploadSelectedFiles() {
   $("upload-result").replaceChildren();
   $("upload-progress-bar").value = 0;
   $("upload-progress-percent").textContent = "0%";
-  $("upload-progress-text").textContent = "Sending PDFs to the secure uploader…";
+  $("upload-progress-text").textContent = "Checking PDF structure and uploading compatible files…";
   setUploadBusy(true);
 
   xhr.open("POST", "/api/invoices/upload");
@@ -142,7 +200,9 @@ function uploadSelectedFiles() {
     if (xhr.status >= 200 && xhr.status < 300 && data) {
       $("upload-progress-bar").value = 100;
       $("upload-progress-percent").textContent = "100%";
-      $("upload-progress-text").textContent = "GCS intake completed";
+      $("upload-progress-text").textContent = data.failed
+        ? "Preflight completed with file issues"
+        : "PDF preflight and GCS intake completed";
       renderUploadResult(data);
       selectedFiles = [];
       uploadInput.value = "";

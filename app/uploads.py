@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from fastapi import UploadFile
+from pypdf import PdfReader
+from pypdf.errors import PdfReadError
 
 
 logger = logging.getLogger("datasentinel.uploads")
@@ -24,6 +26,60 @@ class UploadRequestError(ValueError):
 
 class UploadServiceError(RuntimeError):
     pass
+
+
+PDF_REJECTIONS = {
+    "NOT_PDF_FILE": {
+        "message": "The selected file is not named as a PDF.",
+        "fix": "Open the original invoice and use Export or Save as PDF, then select the new .pdf file.",
+    },
+    "EMPTY_PDF": {
+        "message": "The PDF is empty and contains no data to read.",
+        "fix": "Download the invoice again or export it from the source system before retrying.",
+    },
+    "PDF_TOO_LARGE": {
+        "message": "The PDF is larger than the upload limit.",
+        "fix": "Compress the PDF or split it into smaller invoice PDFs, then upload the smaller files.",
+    },
+    "INVALID_PDF_SIGNATURE": {
+        "message": "The file has a .pdf name but its contents are not a PDF.",
+        "fix": "Do not rename another file type to .pdf. Open the source file and export a fresh PDF.",
+    },
+    "PASSWORD_PROTECTED_PDF": {
+        "message": "The PDF is encrypted or password protected, so the document parser cannot read it.",
+        "fix": "Open the PDF with its password, choose Print or Export to PDF, and upload the unlocked copy.",
+    },
+    "PDF_HAS_NO_PAGES": {
+        "message": "The PDF opened successfully but contains no pages.",
+        "fix": "Export the invoice again and confirm that its pages are visible before uploading it.",
+    },
+    "TRUNCATED_PDF": {
+        "message": "The PDF appears incomplete or damaged, so the document parser reached the end unexpectedly.",
+        "fix": "Download the original invoice again. If it still fails, open it and use Print to PDF to create a repaired copy.",
+    },
+    "UNREADABLE_PDF": {
+        "message": "The PDF structure is malformed or uses content that the document parser cannot read.",
+        "fix": "Open the invoice in a PDF viewer and use Print to PDF or Export as PDF/A, then upload the new copy.",
+    },
+}
+
+
+class PdfValidationError(UploadRequestError):
+    def __init__(self, code: str, message: str | None = None, fix: str | None = None):
+        guidance = PDF_REJECTIONS[code]
+        self.code = code
+        self.fix = fix or guidance["fix"]
+        super().__init__(message or guidance["message"])
+
+    def result(self, filename: str) -> dict:
+        return {
+            "filename": filename,
+            "status": "rejected",
+            "stage": "pdf_preflight",
+            "code": self.code,
+            "error": str(self),
+            "fix": self.fix,
+        }
 
 
 def configuration():
@@ -50,26 +106,65 @@ def safe_filename(filename: str | None) -> str:
     return f"{stem}.pdf"
 
 
-def _inspect_pdf(upload: UploadFile) -> tuple[int, str]:
+def _parser_error(exc: Exception) -> PdfValidationError:
+    detail = str(exc).lower()
+    truncated_markers = (
+        "eof marker not found",
+        "stream has ended unexpectedly",
+        "unexpected end of stream",
+        "file has not been decrypted",
+    )
+    code = "TRUNCATED_PDF" if any(marker in detail for marker in truncated_markers) else "UNREADABLE_PDF"
+    return PdfValidationError(code)
+
+
+def _validate_pdf_structure(file_obj) -> int:
+    try:
+        reader = PdfReader(file_obj, strict=False)
+        if reader.is_encrypted:
+            raise PdfValidationError("PASSWORD_PROTECTED_PDF")
+        page_count = len(reader.pages)
+        if page_count == 0:
+            raise PdfValidationError("PDF_HAS_NO_PAGES")
+        return page_count
+    except PdfValidationError:
+        raise
+    except (PdfReadError, OSError, ValueError, TypeError) as exc:
+        raise _parser_error(exc) from exc
+    except Exception as exc:
+        logger.info("PDF preflight parser rejected a file (%s)", type(exc).__name__)
+        raise PdfValidationError("UNREADABLE_PDF") from exc
+    finally:
+        file_obj.seek(0)
+
+
+def _inspect_pdf(upload: UploadFile) -> tuple[int, str, int]:
     filename = safe_filename(upload.filename)
     if not (upload.filename or "").lower().endswith(".pdf"):
-        raise UploadRequestError("Only PDF files are accepted.")
+        raise PdfValidationError("NOT_PDF_FILE")
 
     file_obj = upload.file
     file_obj.seek(0, 2)
     size = file_obj.tell()
     file_obj.seek(0)
-    signature = file_obj.read(len(PDF_SIGNATURE))
+    # ISO 32000 readers allow the PDF header near the start of the file rather
+    # than requiring it to be the very first bytes. Scan a small bounded header
+    # so compatible exported PDFs are not rejected unnecessarily.
+    header = file_obj.read(1024)
     file_obj.seek(0)
 
     if size == 0:
-        raise UploadRequestError("The PDF is empty.")
+        raise PdfValidationError("EMPTY_PDF")
     if size > MAX_FILE_BYTES:
         limit_mb = MAX_FILE_BYTES // (1024 * 1024)
-        raise UploadRequestError(f"The PDF exceeds the {limit_mb} MB limit.")
-    if signature != PDF_SIGNATURE:
-        raise UploadRequestError("The file does not contain a valid PDF signature.")
-    return size, filename
+        raise PdfValidationError(
+            "PDF_TOO_LARGE",
+            f"The PDF exceeds the {limit_mb} MB upload limit.",
+        )
+    if PDF_SIGNATURE not in header:
+        raise PdfValidationError("INVALID_PDF_SIGNATURE")
+    page_count = _validate_pdf_structure(file_obj)
+    return size, filename, page_count
 
 
 def _storage_client():
@@ -94,8 +189,7 @@ def upload_pdfs(files: list[UploadFile], client=None):
     if not BUCKET or not PREFIX:
         raise UploadServiceError("The upload bucket or destination prefix is not configured.")
 
-    storage_client = client or _storage_client()
-    bucket = storage_client.bucket(BUCKET)
+    bucket = None
     batch_id = (
         datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
         + "-"
@@ -106,8 +200,11 @@ def upload_pdfs(files: list[UploadFile], client=None):
     for index, upload in enumerate(files, start=1):
         original_name = Path((upload.filename or "invoice.pdf").replace("\\", "/")).name
         try:
-            size, filename = _inspect_pdf(upload)
-            object_name = f"{PREFIX}/{index:03d}-{filename}"
+            size, filename, page_count = _inspect_pdf(upload)
+            if bucket is None:
+                storage_client = client or _storage_client()
+                bucket = storage_client.bucket(BUCKET)
+            object_name = f"{PREFIX}/{batch_id}/{index:03d}-{filename}"
             blob = bucket.blob(object_name)
             blob.metadata = {
                 "datasentinel_batch_id": batch_id,
@@ -129,31 +226,44 @@ def upload_pdfs(files: list[UploadFile], client=None):
                     "status": "uploaded",
                     "size_bytes": size,
                     "object": f"gs://{BUCKET}/{object_name}",
+                    "parser": {
+                        "status": "passed",
+                        "pages": page_count,
+                    },
                 }
             )
+        except PdfValidationError as exc:
+            results.append(exc.result(original_name))
         except UploadRequestError as exc:
-            results.append(
-                {
-                    "filename": original_name,
-                    "status": "rejected",
-                    "error": str(exc),
-                }
-            )
+            results.append({
+                "filename": original_name,
+                "status": "rejected",
+                "stage": "upload_validation",
+                "code": "UPLOAD_REJECTED",
+                "error": str(exc),
+                "fix": "Correct the file and retry it in a new upload batch.",
+            })
         except Exception:
             logger.exception("GCS upload failed", extra={"batch_id": batch_id})
             results.append(
                 {
                     "filename": original_name,
                     "status": "failed",
+                    "stage": "gcs_upload",
+                    "code": "GCS_UPLOAD_FAILED",
                     "error": "Upload failed. Check bucket access and retry this file.",
+                    "fix": "Check the network and GCS permissions, then retry. If the file may already exist, verify the bucket before uploading again.",
                 }
             )
 
     uploaded = sum(item["status"] == "uploaded" for item in results)
+    rejected = sum(item["status"] == "rejected" for item in results)
     return {
         "batch_id": batch_id,
         "destination": f"gs://{BUCKET}/{PREFIX}/",
         "uploaded": uploaded,
         "failed": len(results) - uploaded,
+        "rejected": rejected,
+        "upload_failures": len(results) - uploaded - rejected,
         "files": results,
     }

@@ -15,7 +15,7 @@ try {
   document.documentElement.dataset.theme = "dark";
 }
 </script>
-<link rel="stylesheet" href="style.css?v=professional-2">
+<link rel="stylesheet" href="style.css?v=professional-3">
 </head>
 <body>
 <header class="topbar">
@@ -97,14 +97,14 @@ try {
       <div class="panel-heading">
         <span class="eyebrow">Invoice intake</span>
         <h2>Bulk invoice PDF upload</h2>
-        <p>Send invoice PDFs to the controlled GCS intake path for downstream document processing.</p>
+        <p>Validate invoice PDFs, show readable rejection guidance, and send compatible files to the controlled GCS intake path.</p>
       </div>
       <span class="destination-pill" id="upload-destination">gs://sandbox-datasentinel-raw/invoices/incoming/</span>
     </div>
     <form id="upload-form">
       <label id="drop-zone" class="drop-zone" for="pdf-files" tabindex="0">
         <span class="drop-icon" aria-hidden="true">⇧</span>
-        <strong>Drop invoice PDFs here</strong>
+        <strong>Drop invoice PDFs here for a parser check</strong>
         <span>or click to browse multiple files</span>
         <small id="upload-limits">PDF only · up to 50 files · 20 MB per file</small>
       </label>
@@ -127,7 +127,7 @@ try {
     <div id="upload-result" class="upload-result" role="status" aria-live="polite"></div>
     <aside class="upload-note">
       <span aria-hidden="true">✓</span>
-      <p><strong>Server-side security</strong> Browser files pass through the authenticated application. Google credentials stay on the server and uploaded objects are created with collision protection.</p>
+      <p><strong>Server-side security</strong> Browser files pass through the server-side application. Google credentials stay on the server and uploaded objects are created with collision protection.</p>
     </aside>
   </section>
   <div id="assistant-view" class="assistant-view" hidden>
@@ -200,6 +200,6 @@ try {
 </main>
 <script src="app.js?v=professional-2"></script>
 <script src="reports.js?v=professional-2"></script>
-<script src="uploads.js?v=professional-2"></script>
+<script src="uploads.js?v=professional-3"></script>
 </body>
 </html>

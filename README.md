@@ -27,6 +27,14 @@ checks the PDF signature server-side and writes collision-safe object names bene
 gs://sandbox-datasentinel-raw/invoices/incoming/<batch-id>/
 ```
 
+Before upload, each file is opened by a bounded PDF preflight parser. Corrupt,
+truncated, password-protected, empty, zero-page, oversized, and fake PDF files are
+rejected without being written to GCS. The upload UI shows a per-file error code,
+plain-language explanation, and recommended repair step; compatible files in the
+same bulk batch continue normally. Passing preflight confirms only that the PDF is
+readable—the existing assistant remains the place to check downstream pipeline
+errors recorded in Snowflake.
+
 The Google Cloud Python client uses Application Default Credentials; never put a
 service-account key in the repository or browser. For local development, run:
 

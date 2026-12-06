@@ -820,6 +820,31 @@ main {
   background: var(--subtle);
 }
 
+.upload-result-file-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: .65rem;
+}
+
+.upload-result-file-top > strong {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.upload-status-badge {
+  flex: 0 0 auto;
+  padding: .2rem .45rem;
+  border: 1px solid color-mix(in srgb, var(--state) 45%, var(--line));
+  border-radius: 99rem;
+  background: color-mix(in srgb, var(--state) 9%, var(--subtle));
+  color: var(--state);
+  font-size: .62rem;
+  font-weight: 760;
+}
+
 .upload-result-file strong,
 .upload-result-file small {
   display: block;
@@ -839,6 +864,45 @@ main {
 
 .upload-result-file.uploaded {
   border-left: 3px solid var(--succeeded);
+}
+
+.parser-guidance {
+  margin-top: .55rem;
+  padding: .58rem .65rem;
+  border: 1px solid color-mix(in srgb, var(--failed) 35%, var(--line));
+  border-radius: .55rem;
+  background: color-mix(in srgb, var(--failed) 6%, var(--panel-solid));
+}
+
+.parser-guidance summary {
+  color: var(--failed);
+  font-size: .72rem;
+}
+
+.parser-guidance p {
+  margin-top: .4rem;
+  color: var(--muted);
+  font-size: .72rem;
+}
+
+.parser-guidance strong {
+  color: var(--ink);
+}
+
+.upload-processing-note {
+  padding: .65rem .72rem;
+  border: 1px solid var(--line);
+  border-radius: .65rem;
+  background: var(--accent-soft);
+  color: var(--muted);
+  font-size: .73rem;
+}
+
+.upload-result-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: .5rem;
 }
 
 .upload-error {
