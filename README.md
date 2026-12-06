@@ -40,6 +40,12 @@ visual reports across all run outcomes.
 The setup script contains only least-privilege role and `SELECT` grants for the
 existing execution-log table.
 
+The complete Snowflake pipeline is also included under [`snowflake/`](snowflake/README.md).
+Its numbered scripts provision the GCS storage integration and stage, invoice tables,
+logged load and flatten procedures, scheduled tasks, validation queries, and the
+read-only role used by this application. Run those scripts only when provisioning or
+upgrading the invoice pipeline; the FastAPI service itself remains read-only.
+
 ### Connect a Snowflake sandbox
 
 1. Ask the table owner or a grant administrator to run `snowflake/setup.sql`.
@@ -67,6 +73,7 @@ SNOWFLAKE_PASSWORD=... ./deploy/cloudrun.sh
 - `app/store_snowflake.py`: fixed read-only queries against the execution log
 - `app/store_local.py`: marker backend for generated local report samples
 - `snowflake/setup.sql`: least-privilege access to the existing invoice log
+- `snowflake/01_infrastructure.sql`–`09_validation.sql`: full Snowflake invoice pipeline
 - `web/`: HTML/CSS/JS UI with browser mic and speech output
 
 ## Scope from the submitted deck

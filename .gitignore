@@ -4,3 +4,5 @@
 __pycache__/
 *.py[cod]
 .pytest_cache/
+datasentinel-snowflake/
+datasentinel-snowflake 2/
